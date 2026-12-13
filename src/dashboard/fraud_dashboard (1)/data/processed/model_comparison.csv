@@ -1,0 +1,4 @@
+model,precision,recall,f1,pr_auc,roc_auc
+Logistic Regression,0.054357,0.894737,0.102487,0.813653,0.974787
+Random Forest (no weights),0.954545,0.828947,0.887324,0.870746,0.959103
+Random Forest (class weights),0.901408,0.842105,0.870748,0.874183,0.962151
