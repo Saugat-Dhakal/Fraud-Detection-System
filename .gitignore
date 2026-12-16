@@ -1,1 +1,3 @@
 data/raw/creditcard.csv
+.vercel
+.env*
