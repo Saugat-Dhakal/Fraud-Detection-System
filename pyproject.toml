@@ -1,2 +1,2 @@
 [tool.vercel]
-entrypoint = "src/api/main:app.py"
+entrypoint = "src.api.main:app"
