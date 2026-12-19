@@ -7,30 +7,33 @@ import logging
 import math
 
 
-# Configure logging
+# ============================================================
+# 1. CONFIGURATION
+# ============================================================
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-
-# Initialize FastAPI
 app = FastAPI(
     title="Fraud Detection API",
     description="Credit Card Fraud Detection using Random Forest",
-    version="1.0.0"
+    version="2.0.0"
 )
 
-
-# Load saved model
+# Load trained model
 artifact = joblib.load(
     "artifacts/fraud_detection_model.joblib"
 )
 
 model = artifact["model"]
-threshold = artifact["threshold"]
+threshold = float(artifact["threshold"])
 feature_names = artifact["feature_names"]
 
 
-# Define input validation schema
+# ============================================================
+# 2. INPUT VALIDATION
+# ============================================================
+
 class Transaction(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
@@ -73,11 +76,50 @@ class Transaction(BaseModel):
         for key, value in self.model_dump().items():
             if not math.isfinite(value):
                 raise ValueError(f"{key} must be finite")
-
         return self
 
 
-# Home endpoint
+# ============================================================
+# 3. HELPER FUNCTION
+# ============================================================
+
+def predict_transactions(transactions):
+
+    transaction_data = pd.DataFrame(
+        [transaction.model_dump() for transaction in transactions]
+    )
+
+    # Match the exact feature order used during training
+    transaction_data = transaction_data[feature_names]
+
+    scores = model.predict_proba(transaction_data)[:, 1]
+
+    predictions = (scores >= threshold).astype(int)
+
+    results = []
+
+    for index, (score, prediction) in enumerate(
+        zip(scores, predictions)
+    ):
+        results.append({
+            "row_number": index + 1,
+            "fraud_probability": round(float(score), 6),
+            "threshold": threshold,
+            "prediction": int(prediction),
+            "result": (
+                "Potential Fraud"
+                if prediction == 1
+                else "Likely Legitimate"
+            )
+        })
+
+    return results
+
+
+# ============================================================
+# 4. HOME AND HEALTH ENDPOINTS
+# ============================================================
+
 @app.get("/")
 def home():
     return {
@@ -86,56 +128,94 @@ def home():
     }
 
 
-# Health check endpoint
 @app.get("/health")
 def health_check():
     return {
         "status": "healthy",
-        "model_loaded": model is not None
+        "model_loaded": model is not None,
+        "model_name": artifact.get("model_name", "Random Forest"),
+        "threshold": threshold
     }
 
 
-# Fraud prediction endpoint
+# ============================================================
+# 5. SINGLE TRANSACTION PREDICTION
+# ============================================================
+
 @app.post("/predict")
 def predict_fraud(transaction: Transaction):
 
     try:
-        # Convert validated input into a DataFrame
-        transaction_data = pd.DataFrame(
-            [transaction.model_dump()]
-        )
+        results = predict_transactions([transaction])
+        result = results[0]
 
-        # Ensure feature order matches model training
-        transaction_data = transaction_data[feature_names]
-
-        # Generate fraud score
-        probability = model.predict_proba(
-            transaction_data
-        )[0][1]
-
-        # Apply selected threshold
-        prediction = int(probability >= threshold)
-
-        logger.info(
-            "Prediction completed: fraud_probability=%.4f",
-            probability
-        )
+        logger.info("Single transaction prediction completed")
 
         return {
-            "fraud_probability": round(float(probability), 4),
-            "threshold": float(threshold),
-            "prediction": prediction,
-            "result": (
-                "Potential Fraud"
-                if prediction == 1
-                else "Likely Legitimate"
-            )
+            "fraud_probability": result["fraud_probability"],
+            "threshold": result["threshold"],
+            "prediction": result["prediction"],
+            "result": result["result"]
         }
 
     except Exception:
-        logger.exception("Prediction failed")
+        logger.exception("Single prediction failed")
 
         raise HTTPException(
             status_code=500,
             detail="Unable to process transaction prediction"
+        )
+
+
+# ============================================================
+# 6. BATCH TRANSACTION PREDICTION
+# ============================================================
+
+@app.post("/predict-batch")
+def predict_batch(transactions: list[Transaction]):
+
+    try:
+
+        if not transactions:
+            raise HTTPException(
+                status_code=400,
+                detail="No transactions provided"
+            )
+
+        if len(transactions) > 5000:
+            raise HTTPException(
+                status_code=400,
+                detail="Maximum 5000 transactions per request"
+            )
+
+        results = predict_transactions(transactions)
+
+        fraud_count = sum(
+            item["prediction"] == 1 for item in results
+        )
+
+        legitimate_count = len(results) - fraud_count
+
+        logger.info(
+            "Batch prediction completed: %s transactions",
+            len(results)
+        )
+
+        return {
+            "total_transactions": len(results),
+            "fraud_count": fraud_count,
+            "legitimate_count": legitimate_count,
+            "threshold": threshold,
+            "predictions": results
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception:
+        logger.exception("Batch prediction failed")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to process batch prediction"
         )

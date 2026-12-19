@@ -1,689 +1,1427 @@
 
-import streamlit as st
-import pandas as pd
+import os
+from datetime import datetime
+import random
 import numpy as np
+import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import requests
-from datetime import datetime
+import streamlit as st
 
-# --------------------------------------------------
-# PAGE CONFIGURATION
-# --------------------------------------------------
+
+# ============================================================
+# 1. PAGE CONFIGURATION
+# ============================================================
+
 st.set_page_config(
-    page_title="FraudGuard AI | Intelligence Dashboard",
+    page_title="FraudGuard AI ",
     page_icon="🛡️",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
-API_URL = "http://localhost:8001"
+API_URL = os.getenv(
+    "API_URL",
+    "http://localhost:8001"
+).rstrip("/")
 
-# DISPLAY MODE
-if "display_mode" not in st.session_state:
-    st.session_state.display_mode = "System"
+THRESHOLD = 0.40
 
-display_mode = st.sidebar.selectbox(
-    "☀️ Display Brightness",
-    ["System", "Light", "Dark"],
-    key="display_mode"
+# Historical dataset statistics
+TOTAL_RECORDS = 284807
+ORIGINAL_FRAUD = 492
+CLEAN_LEGITIMATE = 283253
+CLEAN_FRAUD = 473
+
+# Held-out test metrics
+PRECISION = 0.9467
+RECALL = 0.7474
+F1_SCORE = 0.8353
+ROC_AUC = 0.960446
+PR_AUC = 0.783972
+
+# Test confusion matrix:
+# TN = 56647, FP = 4, FN = 24, TP = 71
+
+
+# ============================================================
+# 2. DARK THEME CSS
+# ============================================================
+
+st.markdown(
+    """
+    <style>
+    @import url(
+      'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap'
+    );
+
+    :root {
+        --background: #080E1A;
+        --sidebar: #0B1424;
+        --card: #111E30;
+        --card-hover: #172940;
+        --border: #24364D;
+        --text: #F1F5F9;
+        --muted: #94A3B8;
+        --accent: #38BDF8;
+        --green: #34D399;
+        --red: #FB7185;
+        --purple: #A78BFA;
+    }
+
+    html, body, [class*="css"] {
+        font-family: 'Inter', sans-serif;
+    }
+
+    .stApp {
+        background: var(--background);
+        color: var(--text);
+    }
+
+    [data-testid="stSidebar"] {
+        background: var(--sidebar);
+        border-right: 1px solid var(--border);
+    }
+
+    [data-testid="stSidebar"] * {
+        color: var(--text);
+    }
+
+    .block-container {
+        max-width: 1500px;
+        padding-top: 2rem;
+        padding-bottom: 3rem;
+    }
+
+    /* Header */
+
+    .hero {
+        background:
+            radial-gradient(
+                circle at 85% 20%,
+                rgba(56,189,248,0.16),
+                transparent 35%
+            ),
+            linear-gradient(
+                120deg,
+                #10223A,
+                #142B46,
+                #101C30
+            );
+        border: 1px solid #29415D;
+        border-radius: 18px;
+        padding: 30px;
+        margin-bottom: 25px;
+    }
+
+    .hero-label {
+        color: #38BDF8;
+        font-size: 11px;
+        letter-spacing: 2px;
+        font-weight: 700;
+        margin-bottom: 10px;
+    }
+
+    .hero h1 {
+        color: #F8FAFC;
+        font-size: 32px;
+        font-weight: 800;
+        margin: 0;
+    }
+
+    .hero p {
+        color: #A9BBD0;
+        font-size: 13px;
+        margin-top: 10px;
+        margin-bottom: 0;
+    }
+
+    /* Cards */
+
+    .metric-card {
+        background: linear-gradient(
+            145deg,
+            #14243A,
+            #101D30
+        );
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 20px;
+        min-height: 135px;
+        transition: 0.2s ease;
+    }
+
+    .metric-card:hover {
+        border-color: #3B82F6;
+        transform: translateY(-2px);
+    }
+
+    .metric-label {
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.7px;
+        text-transform: uppercase;
+    }
+
+    .metric-value {
+        color: var(--text);
+        font-size: 27px;
+        font-weight: 800;
+        margin-top: 13px;
+    }
+
+    .metric-note {
+        color: var(--accent);
+        font-size: 11px;
+        margin-top: 5px;
+    }
+
+    .section-heading {
+        font-size: 20px;
+        font-weight: 750;
+        color: var(--text);
+        margin: 25px 0 15px 0;
+    }
+
+    .section-description {
+        color: var(--muted);
+        font-size: 12px;
+        margin-top: -8px;
+        margin-bottom: 18px;
+    }
+
+    .info-card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        padding: 20px;
+        border-radius: 13px;
+        margin-bottom: 12px;
+    }
+
+    .info-card h3 {
+        color: var(--text);
+        font-size: 16px;
+    }
+
+    .info-card p,
+    .info-card li {
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.7;
+    }
+
+    /* Sidebar */
+
+    .brand {
+        padding: 10px 0 22px 0;
+        border-bottom: 1px solid var(--border);
+        margin-bottom: 20px;
+    }
+
+    .brand-title {
+        color: #F8FAFC;
+        font-size: 20px;
+        font-weight: 800;
+    }
+
+    .brand-caption {
+        color: #38BDF8;
+        font-size: 9px;
+        letter-spacing: 1.7px;
+        font-weight: 700;
+        margin-top: 5px;
+    }
+
+    /* Inputs */
+
+    input, textarea {
+        border-radius: 8px !important;
+    }
+
+    div[data-baseweb="input"] {
+        border-radius: 8px;
+    }
+
+    div.stButton > button,
+    div.stFormSubmitButton > button {
+        background: linear-gradient(
+            90deg,
+            #2563EB,
+            #0284C7
+        );
+        color: white;
+        border: none;
+        border-radius: 9px;
+        font-weight: 700;
+        min-height: 42px;
+    }
+
+    div.stButton > button:hover,
+    div.stFormSubmitButton > button:hover {
+        background: #1D4ED8;
+        color: white;
+        border: none;
+    }
+
+    /* Native Streamlit metrics */
+
+    [data-testid="stMetric"] {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 15px;
+    }
+
+    [data-testid="stMetricLabel"] {
+        color: var(--muted);
+    }
+
+    [data-testid="stMetricValue"] {
+        color: var(--text);
+    }
+
+    /* Tables */
+
+    [data-testid="stDataFrame"] {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        overflow: hidden;
+    }
+
+    /* Divider */
+
+    hr {
+        border-color: var(--border);
+    }
+
+    /* Alerts */
+
+    [data-testid="stAlert"] {
+        border-radius: 10px;
+    }
+
+    /* Footer */
+
+    .footer {
+        color: #64748B;
+        font-size: 11px;
+        text-align: center;
+        padding-top: 25px;
+    }
+
+    </style>
+    """,
+    unsafe_allow_html=True,
 )
 
-if display_mode == "System":
-    theme = "dark"
-else:
-    theme = display_mode.lower()
-# --------------------------------------------------
-# CUSTOM CSS
-# --------------------------------------------------
 
-# --------------------------------------------------
-# ADAPTIVE THEME CSS
-# --------------------------------------------------
+# ============================================================
+# 3. PLOTLY DARK THEME
+# ============================================================
 
-if theme == "dark":
-    colors = {
-        "bg": "#080E1A",
-        "sidebar": "#0D1728",
-        "card": "#14243B",
-        "card2": "#111E30",
-        "text": "#F8FAFC",
-        "muted": "#94A3B8",
-        "border": "#263B56",
-        "accent": "#38BDF8",
-        "hero": "linear-gradient(120deg,#102544,#142D4A,#10213B)"
-    }
-else:
-    colors = {
-        "bg": "#F1F5F9",
-        "sidebar": "#FFFFFF",
-        "card": "#FFFFFF",
-        "card2": "#FFFFFF",
-        "text": "#0F172A",
-        "muted": "#64748B",
-        "border": "#DCE4EF",
-        "accent": "#2563EB",
-        "hero": "linear-gradient(120deg,#DBEAFE,#EFF6FF,#E0F2FE)"
-    }
-
-st.markdown(f"""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-
-:root {{
-    --bg: {colors["bg"]};
-    --sidebar: {colors["sidebar"]};
-    --card: {colors["card"]};
-    --card2: {colors["card2"]};
-    --text: {colors["text"]};
-    --muted: {colors["muted"]};
-    --border: {colors["border"]};
-    --accent: {colors["accent"]};
-}}
-
-html, body, [class*="css"] {{
-    font-family: 'Inter', sans-serif;
-}}
-
-.stApp {{
-    background: var(--bg);
-    color: var(--text);
-}}
-
-[data-testid="stSidebar"] {{
-    background: var(--sidebar);
-    border-right: 1px solid var(--border);
-}}
-
-[data-testid="stSidebar"] * {{
-    color: var(--text);
-}}
-
-.block-container {{
-    padding-top: 2rem;
-    padding-bottom: 2rem;
-    max-width: 1500px;
-}}
-
-.hero {{
-    background: {colors["hero"]};
-    border: 1px solid var(--border);
-    padding: 28px;
-    border-radius: 18px;
-    margin-bottom: 25px;
-}}
-
-.hero h1 {{
-    font-size: 34px;
-    font-weight: 800;
-    color: {colors["text"]};
-    margin: 0;
-}}
-
-.hero p {{
-    color: {colors["muted"]};
-    margin-top: 8px;
-}}
-
-.metric-card {{
-    background: var(--card);
-    border: 1px solid var(--border);
-    padding: 22px;
-    border-radius: 15px;
-    min-height: 135px;
-}}
-
-.metric-label {{
-    color: var(--muted);
-    font-size: 13px;
-    font-weight: 600;
-}}
-
-.metric-value {{
-    color: var(--text);
-    font-size: 29px;
-    font-weight: 800;
-    margin-top: 12px;
-}}
-
-.metric-note {{
-    color: var(--accent);
-    font-size: 12px;
-    margin-top: 5px;
-}}
-
-.section-title {{
-    font-size: 21px;
-    font-weight: 750;
-    color: var(--text);
-    margin: 22px 0 15px 0;
-}}
-
-.info-card {{
-    background: var(--card2);
-    border: 1px solid var(--border);
-    padding: 20px;
-    border-radius: 14px;
-    color: var(--text);
-}}
-
-.info-card h3,
-.info-card strong {{
-    color: var(--text);
-}}
-
-.info-card p,
-.info-card li {{
-    color: var(--muted);
-}}
-
-div.stButton > button {{
-    background: linear-gradient(90deg,#2563EB,#0EA5E9);
-    color: white;
-    border: none;
-    border-radius: 9px;
-    padding: 10px 20px;
-    font-weight: 700;
-}}
-
-div.stButton > button:hover {{
-    background: #1D4ED8;
-    color: white;
-}}
-
-h1, h2, h3, p, label {{
-    color: var(--text);
-}}
-
-[data-testid="stMetric"] {{
-    background: var(--card2);
-    padding: 15px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-}}
-
-hr {{
-    border-color: var(--border);
-}}
-
-[data-testid="stDataFrame"] {{
-    border: 1px solid var(--border);
-    border-radius: 12px;
-}}
-
-</style>
-""", unsafe_allow_html=True)
-
-PLOTLY_TEMPLATE = "plotly_dark" if theme == "dark" else "plotly_white"
+PLOTLY_LAYOUT = {
+    "template": "plotly_dark",
+    "paper_bgcolor": "#111E30",
+    "plot_bgcolor": "#111E30",
+    "font": {
+        "family": "Inter",
+        "color": "#E2E8F0",
+    },
+    "margin": {
+        "l": 20,
+        "r": 20,
+        "t": 55,
+        "b": 20,
+    },
+}
 
 
-# --------------------------------------------------
-# SESSION STATE
-# --------------------------------------------------
+def apply_chart_theme(fig):
+    fig.update_layout(**PLOTLY_LAYOUT)
+    return fig
+
+
+# ============================================================
+# 4. SESSION STATE
+# ============================================================
+
 if "history" not in st.session_state:
     st.session_state.history = []
 
-# --------------------------------------------------
-# SIDEBAR
-# --------------------------------------------------
+
+# ============================================================
+# 5. REUSABLE COMPONENTS
+# ============================================================
+
+def metric_card(label, value, note, icon=""):
+    st.markdown(
+        f"""
+        <div class="metric-card">
+            <div class="metric-label">{icon} {label}</div>
+            <div class="metric-value">{value}</div>
+            <div class="metric-note">{note}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def section_heading(title, description=None):
+    st.markdown(
+        f'<div class="section-heading">{title}</div>',
+        unsafe_allow_html=True,
+    )
+
+    if description:
+        st.markdown(
+            f'<div class="section-description">{description}</div>',
+            unsafe_allow_html=True,
+        )
+
+
+def hero(title, subtitle):
+    st.markdown(
+        f"""
+        <div class="hero">
+            <div class="hero-label">
+                FRAUDGUARD AI / INTELLIGENCE PLATFORM
+            </div>
+            <h1>{title}</h1>
+            <p>{subtitle}</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+# ============================================================
+# 6. API HEALTH CHECK
+# ============================================================
+
+@st.cache_data(ttl=15)
+def check_api():
+    try:
+        response = requests.get(
+            f"{API_URL}/health",
+            timeout=3,
+        )
+
+        if response.ok:
+            return True, "Connected"
+
+        return False, "Unavailable"
+
+    except requests.RequestException:
+        return False, "Disconnected"
+
+
+api_online, api_message = check_api()
+
+
+# ============================================================
+# 7. SIDEBAR
+# ============================================================
+
 with st.sidebar:
-    st.markdown("## 🛡️ FraudGuard AI")
-    st.caption("INTELLIGENT FRAUD DETECTION")
-    st.divider()
+
+    st.markdown(
+        """
+        <div class="brand">
+            <div class="brand-title">🛡️ FraudGuard AI</div>
+            <div class="brand-caption">
+                INTELLIGENT FRAUD DETECTION
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.caption("WORKSPACE")
 
     page = st.radio(
-        "NAVIGATION",
+        "Navigation",
         [
             "Overview",
             "Fraud Detection",
             "Model Analytics",
             "Dataset Explorer",
             "Transaction History",
-            "System Architecture"
-        ]
+            "System Architecture",
+        ],
+        label_visibility="collapsed",
     )
 
     st.divider()
+
     st.markdown("### SYSTEM STATUS")
 
-    try:
-        response = requests.get(f"{API_URL}/health", timeout=3)
-        if response.ok:
-            st.success("API Connected")
-        else:
-            st.warning("API Unavailable")
-    except requests.RequestException:
-        st.error("API Disconnected")
+    if api_online:
+        st.success("● API Connected")
+    else:
+        st.error("● API Disconnected")
 
-    st.caption("Random Forest Classification")
-    st.caption("Decision Threshold: 0.40")
+    st.caption(f"Backend: {API_URL}")
 
-# --------------------------------------------------
-# HEADER
-# --------------------------------------------------
-st.markdown("""
-<div class="hero">
-    <h1>Fraud Detection Intelligence</h1>
-    <p>Monitor, analyze and identify potentially fraudulent
-    credit card transactions using Machine Learning.</p>
-</div>
-""", unsafe_allow_html=True)
+    if st.button("↻ Refresh API Status", use_container_width=True):
+        check_api.clear()
+        st.rerun()
 
-# --------------------------------------------------
-# REUSABLE METRIC CARD
-# --------------------------------------------------
-def metric_card(label, value, note):
-    st.markdown(f"""
-    <div class="metric-card">
-        <div class="metric-label">{label}</div>
-        <div class="metric-value">{value}</div>
-        <div class="metric-note">{note}</div>
-    </div>
-    """, unsafe_allow_html=True)
+    st.divider()
+
+    st.markdown("### MODEL CONFIGURATION")
+    st.caption("Algorithm: Random Forest")
+    st.caption(f"Decision threshold: {THRESHOLD:.2f}")
+
+    st.divider()
+
+    st.caption("FraudGuard AI")
+    st.caption("Academic ML Project")
 
 
-# --------------------------------------------------
-# OVERVIEW
-# --------------------------------------------------
+# ============================================================
+# 8. OVERVIEW PAGE
+# ============================================================
+
 if page == "Overview":
 
-    st.markdown("## Executive Overview")
-    st.caption("Historical dataset and held-out test performance")
+    hero(
+        "Fraud Detection Intelligence",
+        "Monitor, analyze and identify potentially fraudulent "
+        "credit card transactions using machine learning.",
+    )
+
+    section_heading(
+        "Executive Overview",
+        "Historical dataset statistics and held-out test performance.",
+    )
 
     c1, c2, c3, c4 = st.columns(4)
 
     with c1:
-        metric_card("TOTAL RECORDS", "284,807", "Original dataset")
+        metric_card(
+            "Total Transactions",
+            "284,807",
+            "Original dataset",
+            "▦",
+        )
 
     with c2:
-        metric_card("FRAUD RECORDS", "492", "Before duplicate removal")
+        metric_card(
+            "Original Fraud Records",
+            "492",
+            "Before deduplication",
+            "⚠",
+        )
 
     with c3:
-        metric_card("TEST RECALL", "74.74%", "Threshold 0.40")
+        metric_card(
+            "Test Recall",
+            "74.74%",
+            "Threshold 0.40",
+            "↗",
+        )
 
     with c4:
-        metric_card("TEST PRECISION", "94.67%", "Threshold 0.40")
+        metric_card(
+            "Test Precision",
+            "94.67%",
+            "Threshold 0.40",
+            "✓",
+        )
 
-    st.markdown('<div class="section-title">Transaction Distribution</div>',
-                unsafe_allow_html=True)
+    section_heading("Transaction Distribution")
 
     col1, col2 = st.columns(2)
 
     with col1:
-        fig = go.Figure(data=[
-            go.Pie(
-                labels=["Legitimate", "Fraudulent"],
-                values=[283253, 473],
-                hole=0.72,
-                marker=dict(colors=["#2563EB", "#F43F5E"]),
-                textinfo="percent"
-            )
-        ])
+
+        fig = go.Figure(
+            data=[
+                go.Pie(
+                    labels=["Legitimate", "Fraudulent"],
+                    values=[
+                        CLEAN_LEGITIMATE,
+                        CLEAN_FRAUD,
+                    ],
+                    hole=0.72,
+                    marker=dict(
+                        colors=[
+                            "#38BDF8",
+                            "#FB7185",
+                        ]
+                    ),
+                    textinfo="percent",
+                    hovertemplate=(
+                        "%{label}<br>"
+                        "Records: %{value:,}<br>"
+                        "%{percent}<extra></extra>"
+                    ),
+                )
+            ]
+        )
 
         fig.update_layout(
-            title="Dataset Class Distribution (After Deduplication)",
-            template="plotly_dark",
-            paper_bgcolor="#111E30",
-            plot_bgcolor="#111E30",
-            font_color="#E5E7EB"
+            title="Cleaned Dataset Class Distribution",
+            showlegend=True,
+            legend=dict(
+                orientation="h",
+                y=-0.12,
+            ),
         )
-        st.plotly_chart(fig, use_container_width=True)
+
+        apply_chart_theme(fig)
+
+        st.plotly_chart(
+            fig,
+            use_container_width=True,
+        )
 
     with col2:
+
         fig = go.Figure()
 
-        fig.add_trace(go.Bar(
-            x=["Precision", "Recall", "F1 Score"],
-            y=[94.67, 74.74, 83.53],
-            marker_color=["#38BDF8", "#34D399", "#A78BFA"],
-            text=["94.67%", "74.74%", "83.53%"],
-            textposition="outside"
-        ))
+        fig.add_trace(
+            go.Bar(
+                x=[
+                    "Precision",
+                    "Recall",
+                    "F1 Score",
+                ],
+                y=[
+                    PRECISION * 100,
+                    RECALL * 100,
+                    F1_SCORE * 100,
+                ],
+                marker_color=[
+                    "#38BDF8",
+                    "#34D399",
+                    "#A78BFA",
+                ],
+                text=[
+                    "94.67%",
+                    "74.74%",
+                    "83.53%",
+                ],
+                textposition="outside",
+            )
+        )
 
         fig.update_layout(
             title="Random Forest Test Performance",
             yaxis_title="Score (%)",
             yaxis_range=[0, 110],
-            template="plotly_dark",
-            paper_bgcolor="#111E30",
-            plot_bgcolor="#111E30"
+            showlegend=False,
         )
 
-        st.plotly_chart(fig, use_container_width=True)
+        apply_chart_theme(fig)
 
-    st.markdown("### Model Summary")
+        st.plotly_chart(
+            fig,
+            use_container_width=True,
+        )
 
-    st.markdown("""
-    <div class="info-card">
-    <h3>Random Forest Classifier</h3>
-    <p>Selected model with a decision threshold of 0.40,
-    chosen using validation F1-score optimization.</p>
-    <ul>
-        <li>Precision: 94.67%</li>
-        <li>Recall: 74.74%</li>
-        <li>F1 Score: 83.53%</li>
-        <li>False Positives: 4</li>
-        <li>False Negatives: 24</li>
-    </ul>
-    </div>
-    """, unsafe_allow_html=True)
+    section_heading("Model Summary")
+
+    st.markdown(
+        """
+        <div class="info-card">
+            <h3>🌲 Random Forest Classifier</h3>
+            <p>
+                Selected classification model using a decision
+                threshold of 0.40, chosen through validation
+                F1-score optimization.
+            </p>
+            <ul>
+                <li>Precision: 94.67%</li>
+                <li>Recall: 74.74%</li>
+                <li>F1 Score: 83.53%</li>
+                <li>ROC-AUC: 0.9604</li>
+                <li>PR-AUC: 0.7840</li>
+            </ul>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.info(
+        "Performance figures are based on the held-out test set. "
+        "This is an academic prototype, not a production banking system."
+    )
 
 
-# --------------------------------------------------
-# FRAUD DETECTION
-# --------------------------------------------------
+
+
+# ============================================================
+# 9. FRAUD DETECTION - TRANSACTION NUMBER INPUT
+# ============================================================
+
+
+
 elif page == "Fraud Detection":
 
-    st.markdown("## Transaction Detection Center")
-    st.caption("Submit transaction features to the trained model.")
+    hero(
+        "Transaction Detection Center",
+        "Select a real transaction and evaluate it using the trained Random Forest model."
+    )
 
-    with st.form("prediction_form"):
+    # --------------------------------------------------------
+    # 1. LOAD DATASET
+    # --------------------------------------------------------
 
-        st.markdown("### Transaction Information")
+    @st.cache_data
+    def load_transaction_dataset():
+        return pd.read_csv("data/raw/creditcard.csv")
 
-        col1, col2 = st.columns(2)
+    try:
+        dataset = load_transaction_dataset()
 
-        with col1:
-            amount = st.number_input(
-                "Transaction Amount",
-                min_value=0.0,
-                value=100.0
-            )
+    except Exception as error:
+        st.error(f"Unable to load transaction dataset: {error}")
+        st.stop()
 
-        with col2:
-            time_value = st.number_input(
-                "Transaction Time (seconds)",
-                min_value=0.0,
-                value=10000.0
-            )
+    required_columns = (
+        ["Time"]
+        + [f"V{i}" for i in range(1, 29)]
+        + ["Amount", "Class"]
+    )
 
-        st.markdown("### Anonymized PCA Features")
-        st.caption("Enter V1–V28. Default values are zero for demonstration.")
+    missing_columns = [
+        col for col in required_columns
+        if col not in dataset.columns
+    ]
 
-        features = {}
+    if missing_columns:
+        st.error(f"Missing dataset columns: {missing_columns}")
+        st.stop()
 
-        cols = st.columns(4)
+    # --------------------------------------------------------
+    # 2. TRANSACTION SELECTION
+    # --------------------------------------------------------
 
-        for i in range(1, 29):
-            with cols[(i - 1) % 4]:
-                features[f"V{i}"] = st.number_input(
-                    f"V{i}",
-                    value=0.0,
-                    format="%.6f",
-                    key=f"feature_{i}"
-                )
+    section_heading(
+        "Transaction Selection",
+        "Choose a transaction from the original credit card dataset."
+    )
 
-        submitted = st.form_submit_button(
-            "🔍 Analyze Transaction",
-            use_container_width=True
+    col1, col2 = st.columns(2)
+
+    with col1:
+        transaction_type = st.selectbox(
+            "Select Transaction Category",
+            ["All Transactions", "Legitimate", "Fraudulent"]
         )
 
-    if submitted:
+    if transaction_type == "Legitimate":
+        available_transactions = dataset[
+            dataset["Class"] == 0
+        ]
+
+    elif transaction_type == "Fraudulent":
+        available_transactions = dataset[
+            dataset["Class"] == 1
+        ]
+
+    else:
+        available_transactions = dataset
+
+    available_transactions = available_transactions.reset_index(
+        names="Original Row"
+    )
+
+    with col2:
+        st.metric(
+            "Available Transactions",
+            f"{len(available_transactions):,}"
+        )
+
+    if len(available_transactions) == 0:
+        st.warning("No transactions available in this category.")
+        st.stop()
+
+    selected_position = st.number_input(
+        "Transaction Record Number",
+        min_value=0,
+        max_value=len(available_transactions) - 1,
+        value=0,
+        step=1
+    )
+
+    selected_transaction = available_transactions.iloc[
+        int(selected_position)
+    ]
+
+    actual_class = int(selected_transaction["Class"])
+
+    st.divider()
+
+    # --------------------------------------------------------
+    # 3. DISPLAY SELECTED TRANSACTION
+    # --------------------------------------------------------
+
+    section_heading("Selected Transaction Information")
+
+    c1, c2, c3 = st.columns(3)
+
+    c1.metric(
+        "Original Dataset Row",
+        int(selected_transaction["Original Row"])
+    )
+
+    c2.metric(
+        "Transaction Amount",
+        f"{float(selected_transaction['Amount']):,.2f}"
+    )
+
+    c3.metric(
+        "Transaction Time",
+        f"{float(selected_transaction['Time']):,.2f} sec"
+    )
+
+    if actual_class == 1:
+        st.warning("Actual Dataset Label: Fraudulent Transaction")
+    else:
+        st.success("Actual Dataset Label: Legitimate Transaction")
+
+    with st.expander("View Transaction Features"):
+        feature_display = pd.DataFrame({
+            "Feature": ["Time"] + [f"V{i}" for i in range(1, 29)] + ["Amount"],
+            "Value": [
+                float(selected_transaction[col])
+                for col in (
+                    ["Time"]
+                    + [f"V{i}" for i in range(1, 29)]
+                    + ["Amount"]
+                )
+            ]
+        })
+
+        st.dataframe(
+            feature_display,
+            use_container_width=True,
+            hide_index=True
+        )
+
+    # --------------------------------------------------------
+    # 4. MODEL PREDICTION
+    # --------------------------------------------------------
+
+    st.divider()
+
+    if st.button(
+        "Analyze Selected Transaction",
+        use_container_width=True,
+        disabled=not api_online
+    ):
+
+        feature_columns = (
+            ["Time"]
+            + [f"V{i}" for i in range(1, 29)]
+            + ["Amount"]
+        )
 
         payload = {
-            "Time": time_value,
-            "Amount": amount,
-            **features
+            col: float(selected_transaction[col])
+            for col in feature_columns
         }
 
         try:
-            with st.spinner("Analyzing transaction..."):
+
+            with st.spinner("Analyzing transaction with Random Forest..."):
 
                 response = requests.post(
                     f"{API_URL}/predict",
                     json=payload,
-                    timeout=15
+                    timeout=30
                 )
 
-            if response.ok:
+            if not response.ok:
+                st.error(f"API Error: {response.text}")
+
+            else:
+
                 result = response.json()
 
-                prediction = result["prediction"]
-                score = result["fraud_probability"]
+                prediction = int(result["prediction"])
+                score = float(result["fraud_probability"])
+                threshold = float(result["threshold"])
 
-                st.divider()
-                st.markdown("### Analysis Result")
+                if prediction not in (0, 1):
+                    st.error("The API returned an invalid prediction.")
+                    st.stop()
+
+                if not 0 <= score <= 1:
+                    st.error("The API returned an invalid fraud score.")
+                    st.stop()
+
+                # ------------------------------------------------
+                # 5. PREDICTION RESULT
+                # ------------------------------------------------
+
+                section_heading("Model Prediction")
 
                 if prediction == 1:
                     st.error("⚠️ Potential Fraudulent Transaction")
                 else:
                     st.success("✓ Likely Legitimate Transaction")
 
-                col1, col2, col3 = st.columns(3)
+                c1, c2, c3 = st.columns(3)
 
-                with col1:
-                    st.metric("Fraud-class Score", f"{score:.4%}")
-
-                with col2:
-                    st.metric("Decision Threshold", f"{result['threshold']:.2f}")
-
-                with col3:
-                    st.metric("Prediction", str(prediction))
-
-                st.caption(
-                    "The fraud-class score is the model output; "
-                    "it is not necessarily a calibrated probability."
+                c1.metric(
+                    "Fraud-class Score",
+                    f"{score:.2%}"
                 )
 
-                st.session_state.history.append({
-                    "Time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "Amount": amount,
-                    "Score": score,
-                    "Prediction": result["result"]
-                })
+                c2.metric(
+                    "Decision Threshold",
+                    f"{threshold:.2%}"
+                )
 
-            else:
-                st.error(f"API Error: {response.text}")
+                c3.metric(
+                    "Model Prediction",
+                    "Fraud" if prediction == 1 else "Legitimate"
+                )
 
-        except requests.RequestException as e:
-            st.error(f"Could not connect to prediction API: {e}")
+                st.progress(score)
+
+                st.caption(
+                    "The fraud-class score is the model's estimated "
+                    "score for class 1. It is not necessarily a calibrated probability."
+                )
+
+                # ------------------------------------------------
+                # 6. COMPARE WITH ACTUAL DATASET LABEL
+                # ------------------------------------------------
+
+                section_heading("Prediction Verification")
+
+                actual_label = (
+                    "Fraudulent"
+                    if actual_class == 1
+                    else "Legitimate"
+                )
+
+                predicted_label = (
+                    "Fraudulent"
+                    if prediction == 1
+                    else "Legitimate"
+                )
+
+                c1, c2 = st.columns(2)
+
+                c1.metric("Actual Dataset Label", actual_label)
+                c2.metric("Model Prediction", predicted_label)
+
+                if prediction == actual_class:
+                    st.success(
+                        "Correct prediction: the model prediction "
+                        "matches the dataset label."
+                    )
+                else:
+                    st.error(
+                        "Incorrect prediction: the model prediction "
+                        "does not match the dataset label."
+                    )
+
+                # ------------------------------------------------
+                # 7. SAVE HISTORY
+                # ------------------------------------------------
+
+                st.session_state.history.insert(
+                    0,
+                    {
+                        "Date & Time": datetime.now().strftime(
+                            "%Y-%m-%d %H:%M:%S"
+                        ),
+                        "Dataset Row": int(
+                            selected_transaction["Original Row"]
+                        ),
+                        "Amount": float(
+                            selected_transaction["Amount"]
+                        ),
+                        "Actual Label": actual_label,
+                        "Fraud-class Score": score,
+                        "Threshold": threshold,
+                        "Prediction": predicted_label,
+                        "Correct": prediction == actual_class
+                    }
+                )
+
+        except requests.RequestException as error:
+            st.error(f"API connection error: {error}")
+
+        except (KeyError, TypeError, ValueError) as error:
+            st.error(f"Invalid API response: {error}")
+
+    # --------------------------------------------------------
+    # 8. IMPORTANT INFORMATION
+    # --------------------------------------------------------
+
+    st.divider()
+
+    st.info(
+        "This page compares individual predictions with the original "
+        "dataset labels. Some selected records may have been used during "
+        "model training, so individual correctness is not an independent "
+        "measure of model performance. Use the held-out test set for "
+        "formal model evaluation."
+    )
 
 
-# --------------------------------------------------
-# MODEL ANALYTICS
-# --------------------------------------------------
+
 elif page == "Model Analytics":
 
-    st.markdown("## Model Performance Laboratory")
-    st.caption("Evaluation using held-out test data at threshold 0.40")
+    hero(
+        "Model Performance Laboratory",
+        "Evaluate classification performance and understand "
+        "the Random Forest model.",
+    )
 
-    c1, c2, c3 = st.columns(3)
+    section_heading(
+        "Test Set Performance",
+        "Evaluation at the selected decision threshold of 0.40.",
+    )
+
+    c1, c2, c3, c4 = st.columns(4)
 
     c1.metric("Precision", "94.67%")
     c2.metric("Recall", "74.74%")
     c3.metric("F1 Score", "83.53%")
+    c4.metric("ROC-AUC", "0.9604")
 
-    st.markdown("### Confusion Matrix")
+    section_heading("Confusion Matrix")
 
-    cm = np.array([
-        [56647, 4],
-        [24, 71]
-    ])
+    cm = np.array(
+        [
+            [56647, 4],
+            [24, 71],
+        ]
+    )
 
     fig = px.imshow(
         cm,
         text_auto=True,
-        x=["Predicted Legitimate", "Predicted Fraud"],
-        y=["Actual Legitimate", "Actual Fraud"],
-        color_continuous_scale="Blues",
-        aspect="auto"
+        x=[
+            "Predicted Legitimate",
+            "Predicted Fraud",
+        ],
+        y=[
+            "Actual Legitimate",
+            "Actual Fraud",
+        ],
+        color_continuous_scale=[
+            "#10213B",
+            "#2563EB",
+            "#38BDF8",
+        ],
+        aspect="auto",
     )
 
     fig.update_layout(
-        template="plotly_dark",
-        paper_bgcolor="#111E30",
-        plot_bgcolor="#111E30"
+        title="Random Forest Confusion Matrix",
+        coloraxis_showscale=False,
     )
 
-    st.plotly_chart(fig, use_container_width=True)
+    apply_chart_theme(fig)
 
-    st.markdown("### Model Comparison (Validation Set)")
+    st.plotly_chart(
+        fig,
+        use_container_width=True,
+    )
 
-    comparison = pd.DataFrame({
-        "Model": [
-            "Logistic Regression",
-            "Random Forest - No Weights",
-            "Random Forest - Class Weights"
-        ],
-        "Precision": [0.054357, 0.954545, 0.901408],
-        "Recall": [0.894737, 0.828947, 0.842105],
-        "F1 Score": [0.102487, 0.887324, 0.870748],
-        "PR-AUC": [0.813653, 0.870746, 0.874184],
-        "ROC-AUC": [0.974787, 0.959103, 0.962152]
-    })
+    st.caption(
+        "Rows represent actual classes; columns represent predicted classes."
+    )
+
+    section_heading("Model Comparison")
+
+    comparison = pd.DataFrame(
+        {
+            "Model": [
+                "Logistic Regression",
+                "Random Forest - No Weights",
+                "Random Forest - Class Weights",
+            ],
+            "Precision": [
+                0.054357,
+                0.954545,
+                0.901408,
+            ],
+            "Recall": [
+                0.894737,
+                0.828947,
+                0.842105,
+            ],
+            "F1 Score": [
+                0.102487,
+                0.887324,
+                0.870748,
+            ],
+            "PR-AUC": [
+                0.813653,
+                0.870746,
+                0.874184,
+            ],
+            "ROC-AUC": [
+                0.974787,
+                0.959103,
+                0.962152,
+            ],
+        }
+    )
 
     st.dataframe(
-        comparison.style.format({
-            "Precision": "{:.2%}",
-            "Recall": "{:.2%}",
-            "F1 Score": "{:.2%}",
-            "PR-AUC": "{:.4f}",
-            "ROC-AUC": "{:.4f}"
-        }),
+        comparison.style.format(
+            {
+                "Precision": "{:.2%}",
+                "Recall": "{:.2%}",
+                "F1 Score": "{:.2%}",
+                "PR-AUC": "{:.4f}",
+                "ROC-AUC": "{:.4f}",
+            }
+        ),
         use_container_width=True,
-        hide_index=True
+        hide_index=True,
+    )
+
+    st.info(
+        "The selected final model is Random Forest without class weights. "
+        "The final threshold was selected using validation F1-score."
+    )
+
+    section_heading("Classification Metrics")
+
+    metric_data = pd.DataFrame(
+        {
+            "Metric": [
+                "Precision",
+                "Recall",
+                "F1 Score",
+            ],
+            "Score": [
+                PRECISION,
+                RECALL,
+                F1_SCORE,
+            ],
+        }
+    )
+
+    fig = px.bar(
+        metric_data,
+        x="Metric",
+        y="Score",
+        color="Metric",
+        text_auto=".2%",
+        color_discrete_sequence=[
+            "#38BDF8",
+            "#34D399",
+            "#A78BFA",
+        ],
+    )
+
+    fig.update_layout(
+        title="Test Classification Metrics",
+        yaxis_range=[0, 1.1],
+        showlegend=False,
+    )
+
+    apply_chart_theme(fig)
+
+    st.plotly_chart(
+        fig,
+        use_container_width=True,
     )
 
 
-# --------------------------------------------------
-# DATASET EXPLORER
-# --------------------------------------------------
+# ============================================================
+# 11. DATASET EXPLORER PAGE
+# ============================================================
+
 elif page == "Dataset Explorer":
 
-    st.markdown("## Dataset Intelligence Explorer")
+    hero(
+        "Dataset Intelligence Explorer",
+        "Explore the structure and class distribution of the "
+        "historical credit card fraud dataset.",
+    )
 
-    st.markdown("""
-    <div class="info-card">
-    <h3>Credit Card Fraud Detection Dataset</h3>
-    <p>284,807 original transactions with 30 input features
-    and one target column.</p>
-    <ul>
-        <li>Time: Seconds elapsed from the first transaction</li>
-        <li>V1–V28: Anonymized PCA-transformed features</li>
-        <li>Amount: Transaction amount</li>
-        <li>Class: 0 = Legitimate, 1 = Fraud</li>
-    </ul>
-    </div>
-    """, unsafe_allow_html=True)
+    section_heading("Dataset Overview")
 
-    st.markdown("### Class Distribution")
+    c1, c2, c3 = st.columns(3)
 
-    df = pd.DataFrame({
-        "Transaction Type": ["Legitimate", "Fraud"],
-        "Records": [283253, 473]
-    })
+    c1.metric("Original Records", "284,807")
+    c2.metric("Original Features", "30")
+    c3.metric("Target Column", "Class")
+
+    st.markdown(
+        """
+        <div class="info-card">
+            <h3>📊 Credit Card Fraud Detection Dataset</h3>
+            <p>
+                The dataset contains anonymized credit card transactions
+                with 30 input features and one target column.
+            </p>
+            <ul>
+                <li><b>Time:</b> Seconds elapsed from the first transaction.</li>
+                <li><b>V1–V28:</b> Anonymized PCA-transformed features.</li>
+                <li><b>Amount:</b> Transaction amount.</li>
+                <li><b>Class:</b> 0 = Legitimate, 1 = Fraud.</li>
+            </ul>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    section_heading(
+        "Cleaned Dataset Distribution",
+        "After duplicate removal.",
+    )
+
+    distribution = pd.DataFrame(
+        {
+            "Transaction Type": [
+                "Legitimate",
+                "Fraud",
+            ],
+            "Records": [
+                CLEAN_LEGITIMATE,
+                CLEAN_FRAUD,
+            ],
+        }
+    )
 
     fig = px.bar(
-        df,
+        distribution,
         x="Transaction Type",
         y="Records",
         color="Transaction Type",
+        text="Records",
         color_discrete_map={
-            "Legitimate": "#2563EB",
-            "Fraud": "#F43F5E"
+            "Legitimate": "#38BDF8",
+            "Fraud": "#FB7185",
         },
-        text="Records"
     )
 
     fig.update_layout(
-        template="plotly_dark",
-        paper_bgcolor="#111E30",
-        plot_bgcolor="#111E30",
-        showlegend=False
+        title="Class Distribution After Deduplication",
+        showlegend=False,
     )
 
-    st.plotly_chart(fig, use_container_width=True)
+    apply_chart_theme(fig)
 
-    st.info(
-        "To explore actual transaction distributions and feature "
-        "correlations, we will connect this page to your processed dataset."
+    st.plotly_chart(
+        fig,
+        use_container_width=True,
+    )
+
+    fraud_percentage = (
+        CLEAN_FRAUD /
+        (CLEAN_FRAUD + CLEAN_LEGITIMATE)
+    ) * 100
+
+    st.metric(
+        "Fraud Percentage After Deduplication",
+        f"{fraud_percentage:.3f}%",
+    )
+
+    st.warning(
+        "The original CSV is not loaded by this dashboard. "
+        "These statistics are the recorded project dataset figures."
     )
 
 
-# --------------------------------------------------
-# TRANSACTION HISTORY
-# --------------------------------------------------
+# ============================================================
+# 12. TRANSACTION HISTORY PAGE
+# ============================================================
+
 elif page == "Transaction History":
 
-    st.markdown("## Transaction Activity History")
+    hero(
+        "Transaction Activity History",
+        "Review the predictions generated during this dashboard session.",
+    )
 
-    st.caption("Predictions stored during the current Streamlit session.")
+    history = st.session_state.history
 
-    if st.session_state.history:
+    if history:
 
-        history_df = pd.DataFrame(st.session_state.history)
+        history_df = pd.DataFrame(history)
+
+        section_heading("Prediction Summary")
+
+        total = len(history_df)
+
+        fraud_count = sum(
+            item["Prediction"] != "Likely Legitimate"
+            for item in history
+        )
+
+        legitimate_count = total - fraud_count
+
+        c1, c2, c3 = st.columns(3)
+
+        c1.metric("Analyzed Transactions", total)
+        c2.metric("Potential Fraud Flags", fraud_count)
+        c3.metric("Likely Legitimate", legitimate_count)
+
+        section_heading("Recent Transactions")
 
         st.dataframe(
             history_df,
             use_container_width=True,
-            hide_index=True
+            hide_index=True,
         )
 
-        fraud_count = sum(
-            1 for item in st.session_state.history
-            if item["Prediction"] != "Likely Legitimate"
+        csv = history_df.to_csv(
+            index=False
+        ).encode("utf-8")
+
+        st.download_button(
+            "⬇ Download Transaction History",
+            data=csv,
+            file_name="fraudguard_transaction_history.csv",
+            mime="text/csv",
         )
 
-        col1, col2 = st.columns(2)
-        col1.metric("Analyzed Transactions", len(history_df))
-        col2.metric("Potential Fraud Flags", fraud_count)
-
-        if st.button("Clear Session History"):
+        if st.button(
+            "Clear Session History",
+            type="secondary",
+        ):
             st.session_state.history = []
             st.rerun()
 
     else:
-        st.info("No transactions analyzed in this session yet.")
+
+        st.info(
+            "No transactions analyzed yet. "
+            "Visit Fraud Detection to make your first prediction."
+        )
 
 
-# --------------------------------------------------
-# SYSTEM ARCHITECTURE
-# --------------------------------------------------
+# ============================================================
+# 13. SYSTEM ARCHITECTURE PAGE
+# ============================================================
+
 elif page == "System Architecture":
 
-    st.markdown("## System Architecture")
+    hero(
+        "System Architecture",
+        "End-to-end machine learning workflow of FraudGuard AI.",
+    )
 
     steps = [
-        ("01", "Dataset Collection", "Credit card transaction dataset"),
-        ("02", "Data Preprocessing", "Duplicate removal, scaling and splitting"),
-        ("03", "Model Training", "Random Forest classification"),
-        ("04", "Threshold Optimization", "Validation F1-score optimization"),
-        ("05", "Model Persistence", "Joblib model artifact"),
-        ("06", "FastAPI Backend", "Prediction API"),
-        ("07", "Streamlit Frontend", "Interactive fraud detection dashboard")
+        (
+            "01",
+            "Dataset Collection",
+            "Credit card transaction dataset",
+        ),
+        (
+            "02",
+            "Data Preprocessing",
+            "Duplicate removal, scaling and data splitting",
+        ),
+        (
+            "03",
+            "Class Imbalance Handling",
+            "SMOTE applied to training data",
+        ),
+        (
+            "04",
+            "Model Training",
+            "Random Forest classification",
+        ),
+        (
+            "05",
+            "Threshold Optimization",
+            "Validation F1-score optimization",
+        ),
+        (
+            "06",
+            "Model Persistence",
+            "Joblib model artifact",
+        ),
+        (
+            "07",
+            "FastAPI Backend",
+            "Transaction prediction API",
+        ),
+        (
+            "08",
+            "Streamlit Frontend",
+            "Interactive fraud detection dashboard",
+        ),
     ]
+
+    section_heading("Proposed System Workflow")
 
     for number, title, description in steps:
 
-        st.markdown(f"""
-        <div class="info-card" style="margin-bottom:12px;">
-            <span style="color:#38BDF8;font-weight:800;">{number}</span>
-            <strong style="color:white;font-size:17px;">　{title}</strong>
-            <p style="color:#94A3B8;margin:8px 0 0 32px;">
-                {description}
-            </p>
-        </div>
-        """, unsafe_allow_html=True)
+        st.markdown(
+            f"""
+            <div class="info-card">
+                <span style="
+                    color:#38BDF8;
+                    font-weight:800;
+                    font-size:12px;
+                ">
+                    STEP {number}
+                </span>
+                <h3 style="margin-top:8px;">
+                    {title}
+                </h3>
+                <p>{description}</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
-    st.markdown("### Technology Stack")
+    section_heading("Technology Stack")
 
-    st.write(
-        "Python · Pandas · NumPy · Scikit-learn · "
-        "Random Forest · FastAPI · Streamlit · Plotly · Joblib"
+    technologies = [
+        ("Programming Language", "Python"),
+        ("Data Processing", "Pandas, NumPy"),
+        ("Machine Learning", "Scikit-learn"),
+        ("Imbalance Handling", "SMOTE"),
+        ("Backend", "FastAPI"),
+        ("Frontend", "Streamlit"),
+        ("Visualization", "Plotly"),
+        ("Model Persistence", "Joblib"),
+    ]
+
+    tech_df = pd.DataFrame(
+        technologies,
+        columns=[
+            "Component",
+            "Technology",
+        ],
+    )
+
+    st.dataframe(
+        tech_df,
+        use_container_width=True,
+        hide_index=True,
     )
 
     st.warning(
-        "Academic prototype using a historical anonymized dataset. "
-        "It is not a production banking fraud detection service."
+        "FraudGuard AI is an academic prototype using a historical "
+        "anonymized dataset. It is not a production banking service."
     )
 
 
-# --------------------------------------------------
-# FOOTER
-# --------------------------------------------------
+# ============================================================
+# 14. FOOTER
+# ============================================================
+
 st.divider()
 
-st.caption(
-    "FraudGuard AI | Academic End-to-End Machine Learning Project | "
-    "Random Forest Fraud Detection"
+st.markdown(
+    """
+    <div class="footer">
+        🛡️ FraudGuard AI |
+        End-to-End Machine Learning Project |
+        Random Forest Fraud Detection
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
